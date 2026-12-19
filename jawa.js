@@ -12,7 +12,20 @@ const panelAll = document.querySelector(".panel-All");
 const signinLink = document.getElementById("signin-link");
 const accountText = document.querySelector(".nav-signin .nav-acc");
 const locationControl = document.getElementById("location-control");
+const addressText = locationControl.querySelector(".address");
+const locationModal = document.getElementById("location-modal");
+const locationForm = document.getElementById("location-form");
+const locationInput = document.getElementById("location-input");
+const locationCancel = document.getElementById("location-cancel");
+const locationStatus = document.getElementById("location-status");
+const locationChoice = document.getElementById("location-choice");
+const locationChoiceLabel = document.getElementById("location-choice-label");
 const returnControl = document.querySelector(".nav-return");
+let pinLookupTimer;
+let pinLookupController;
+let resolvedLocation = "";
+let resolvedPin = "";
+let pinPostOffices = [];
 
 let cart = JSON.parse(localStorage.getItem("amazonCloneCart") || "[]");
 
@@ -138,8 +151,179 @@ panelAll.addEventListener("click", () => {
 });
 
 locationControl.addEventListener("click", () => {
-    showMessage("Delivery location set to Delhi 110001.");
+    locationInput.value = localStorage.getItem("amazonCloneLocation") || "Delhi 110001";
+    locationStatus.textContent = "";
+    locationStatus.className = "location-status";
+    locationChoice.hidden = true;
+    locationChoiceLabel.hidden = true;
+    locationChoice.innerHTML = "";
+    resolvedLocation = "";
+    resolvedPin = "";
+    pinPostOffices = [];
+    locationModal.hidden = false;
+    locationInput.focus();
+    locationInput.select();
 });
+
+async function fetchPinLocation(pin) {
+    if (!/^\d{6}$/.test(pin)) {
+        resolvedLocation = "";
+        resolvedPin = "";
+        locationStatus.textContent = "";
+        return null;
+    }
+
+    locationStatus.textContent = "Finding location...";
+    locationStatus.className = "location-status loading";
+
+    if (pinLookupController) {
+        pinLookupController.abort();
+    }
+    pinLookupController = new AbortController();
+
+    try {
+        const response = await fetch(`https://api.postalpincode.in/pincode/${pin}`, {
+            signal: pinLookupController.signal
+        });
+
+        if (!response.ok) {
+            throw new Error("Lookup request failed");
+        }
+
+        const data = await response.json();
+        const postOffices = data[0]?.PostOffice;
+
+        if (data[0]?.Status !== "Success" || !postOffices?.length) {
+            locationStatus.textContent = "PIN code not found. Enter the address manually.";
+            locationStatus.className = "location-status error";
+            locationChoice.hidden = true;
+            locationChoiceLabel.hidden = true;
+            resolvedLocation = "";
+            resolvedPin = "";
+            pinPostOffices = [];
+            return null;
+        }
+
+        pinPostOffices = [...postOffices].sort((first, second) => {
+            if (first.DeliveryStatus === "Delivery" && second.DeliveryStatus !== "Delivery") {
+                return -1;
+            }
+            if (first.DeliveryStatus !== "Delivery" && second.DeliveryStatus === "Delivery") {
+                return 1;
+            }
+            return first.Name.localeCompare(second.Name);
+        });
+
+        locationChoice.innerHTML = "";
+        pinPostOffices.forEach((postOffice, index) => {
+            const option = document.createElement("option");
+            option.value = String(index);
+            option.textContent = `${postOffice.Name} - ${postOffice.District}, ${postOffice.State} (${postOffice.Pincode})`;
+            locationChoice.appendChild(option);
+        });
+
+        locationChoice.hidden = pinPostOffices.length < 2;
+        locationChoiceLabel.hidden = pinPostOffices.length < 2;
+        resolvedPin = pin;
+        setResolvedLocation(pinPostOffices[0], pin);
+        locationStatus.textContent = pinPostOffices.length > 1
+            ? "Multiple areas found. Choose the most accurate match."
+            : "Location found.";
+        locationStatus.className = "location-status success";
+        return resolvedLocation;
+    } catch (error) {
+        if (error.name === "AbortError") {
+            return null;
+        }
+
+        locationStatus.textContent = "Could not fetch location. Check your connection or enter it manually.";
+        locationStatus.className = "location-status error";
+        resolvedLocation = "";
+        return null;
+    }
+}
+
+function setResolvedLocation(postOffice, pin) {
+    const area = [postOffice.Name, postOffice.Block]
+        .filter((value, index, values) => value && value.trim() && values.indexOf(value) === index)
+        .join(", ");
+    resolvedLocation = `${area}, ${postOffice.District}, ${postOffice.State} ${pin}`;
+    locationInput.value = resolvedLocation;
+}
+
+locationChoice.addEventListener("change", () => {
+    const postOffice = pinPostOffices[Number(locationChoice.value)];
+    if (postOffice) {
+        setResolvedLocation(postOffice, resolvedPin);
+        locationStatus.textContent = `Selected: ${resolvedLocation}`;
+        locationStatus.className = "location-status success";
+    }
+});
+
+locationInput.addEventListener("input", () => {
+    const value = locationInput.value.trim();
+    clearTimeout(pinLookupTimer);
+
+    if (/^\d{6}$/.test(value)) {
+        pinLookupTimer = setTimeout(() => fetchPinLocation(value), 450);
+    } else {
+        resolvedLocation = "";
+        resolvedPin = "";
+        pinPostOffices = [];
+        locationChoice.hidden = true;
+        locationChoiceLabel.hidden = true;
+        locationChoice.innerHTML = "";
+        locationStatus.textContent = "";
+        locationStatus.className = "location-status";
+    }
+});
+
+locationCancel.addEventListener("click", () => {
+    locationModal.hidden = true;
+});
+
+locationModal.addEventListener("click", (event) => {
+    if (event.target === locationModal) {
+        locationModal.hidden = true;
+    }
+});
+
+locationForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    let location = locationInput.value.trim();
+
+    if (!location) {
+        locationInput.focus();
+        return;
+    }
+
+    if (/^\d{6}$/.test(location)) {
+        if (resolvedPin === location && resolvedLocation) {
+            location = resolvedLocation;
+        } else {
+            location = await fetchPinLocation(location);
+            if (!location) {
+                return;
+            }
+        }
+    }
+
+    localStorage.setItem("amazonCloneLocation", location);
+    addressText.textContent = `Delivering to ${location}`;
+    locationModal.hidden = true;
+    showMessage(`Delivery location updated to ${location}.`);
+});
+
+document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !locationModal.hidden) {
+        locationModal.hidden = true;
+    }
+});
+
+const savedLocation = localStorage.getItem("amazonCloneLocation");
+if (savedLocation) {
+    addressText.textContent = `Delivering to ${savedLocation}`;
+}
 
 returnControl.addEventListener("click", () => {
     showMessage("Orders demo: no recent orders found.");

@@ -75,6 +75,20 @@
  
  </header>
  <div id="app-message" class="app-message" hidden></div>
+<div class="location-modal" id="location-modal" hidden>
+ <form class="location-form" id="location-form">
+  <h2>Update delivery location</h2>
+  <label for="location-input">Address or postal code</label>
+  <input type="text" id="location-input" maxlength="100" inputmode="text" required>
+  <p class="location-status" id="location-status" aria-live="polite"></p>
+  <label class="location-choice-label" id="location-choice-label" for="location-choice" hidden>Select the matching area</label>
+  <select class="location-choice" id="location-choice" hidden></select>
+  <div class="location-form-actions">
+   <button type="button" class="location-cancel" id="location-cancel">Cancel</button>
+   <button type="submit" class="location-save">Apply</button>
+  </div>
+ </form>
+</div>
  <div class="cart-panel" id="cart-panel">
   <h3>Your Cart</h3>
   <p class="cart-text" id="cart-text">Your cart is empty.</p>
